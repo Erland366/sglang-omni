@@ -30,7 +30,7 @@ from sglang.srt.runtime_context import get_parallel, get_schedule
 from sglang.srt.sampling.sampling_params import SamplingParams
 from sglang.srt.server_args import ServerArgs
 from sglang.srt.speculative.spec_info import SpeculativeAlgorithm
-from sglang.srt.utils import broadcast_pyobj
+from sglang.srt.utils import DynamicGradMode, broadcast_pyobj
 
 from sglang_omni.model_runner.base import resolve_deferred_prefill_inputs
 from sglang_omni.model_runner.model_worker import ModelWorker
@@ -149,6 +149,7 @@ class DllmScheduler:
         else:
             pass
 
+    @DynamicGradMode()
     def _event_loop(self) -> None:
         while self.drain_and_purge():
             batch = self.schedule_next_batch()

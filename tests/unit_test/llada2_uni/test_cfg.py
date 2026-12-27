@@ -4,16 +4,13 @@
 from __future__ import annotations
 
 from array import array
+from importlib.util import find_spec
 from types import SimpleNamespace as NS
 from typing import Protocol
 from unittest.mock import create_autospec
 
 import pytest
 import torch
-from flashinfer.prefill import (
-    BatchPrefillWithPagedKVCacheWrapper,
-    BatchPrefillWithRaggedKVCacheWrapper,
-)
 from sglang.srt.configs.model_config import AttentionArch
 from sglang.srt.dllm.config import DllmConfig
 from sglang.srt.dllm.mixin.req import DllmReqPhase
@@ -44,6 +41,14 @@ from sglang_omni.models.llada2_uni.bootstrap import validate_cfg
 from sglang_omni.models.llada2_uni.low_confidence_cfg import LowConfidenceCFG
 from sglang_omni.models.llada2_uni.request_builders import LLaDA2UniRequest
 from sglang_omni.scheduling.dllm_scheduler import DllmForwardBatch, DllmScheduler
+
+if find_spec("flashinfer") is not None:
+    from flashinfer.prefill import (
+        BatchPrefillWithPagedKVCacheWrapper,
+        BatchPrefillWithRaggedKVCacheWrapper,
+    )
+else:
+    pass
 
 
 class RaggedWrapperStub:
@@ -490,7 +495,8 @@ class AttentionBackendFactory(Protocol):
         pytest.param(
             make_attention_backend,
             marks=pytest.mark.skipif(
-                not torch.cuda.is_available(), reason="FlashInfer requires CUDA"
+                not torch.cuda.is_available() or find_spec("flashinfer") is None,
+                reason="FlashInfer requires CUDA and flashinfer",
             ),
             id="flashinfer",
         ),
@@ -591,7 +597,10 @@ def test_attention_matches_dense_across_padding_boundary(
 
 
 @pytest.mark.accelerator
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="FlashInfer requires CUDA")
+@pytest.mark.skipif(
+    not torch.cuda.is_available() or find_spec("flashinfer") is None,
+    reason="FlashInfer requires CUDA and flashinfer",
+)
 def test_cfg_graph_replay_matches_eager_across_requests() -> None:
     """Replay must refresh cached padding and KV indices for three CFG rows padded to four."""
     device, dtype = "cuda", torch.bfloat16
@@ -739,6 +748,7 @@ def test_attention_writes_kv_for_masked_extend(
             (output + cached_output) / 2,
             output_lse,
         ),
+        raising=False,
     )
     writes = []
     backend.token_to_kv_pool = NS(

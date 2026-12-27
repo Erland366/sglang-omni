@@ -9,12 +9,20 @@ import pytest
 from sglang_omni import platforms
 from sglang_omni.models.llada2_uni import stages
 from sglang_omni.models.llada2_uni.cfg_attention_backend import CFG_ATTENTION_BACKEND
+from sglang_omni.models.llada2_uni.cfg_attention_backend_triton import (
+    TRITON_CFG_ATTENTION_BACKEND,
+)
 
 
 @pytest.mark.parametrize("tp_size,tp_rank", [(1, 0), (2, 0), (2, 1)])
 @pytest.mark.parametrize("algorithm", ["LowConfidence", "LowConfidenceCFG"])
+@pytest.mark.parametrize("is_rocm", [False, True])
 def test_thinker_factory_preserves_tp_and_cfg_configuration(
-    monkeypatch: pytest.MonkeyPatch, tp_size: int, tp_rank: int, algorithm: str
+    monkeypatch: pytest.MonkeyPatch,
+    tp_size: int,
+    tp_rank: int,
+    algorithm: str,
+    is_rocm: bool,
 ) -> None:
     server_args = SimpleNamespace(dllm_algorithm=algorithm, mem_fraction_static=0.5)
     build_args = Mock(return_value=server_args)
@@ -26,7 +34,9 @@ def test_thinker_factory_preserves_tp_and_cfg_configuration(
     monkeypatch.setattr(stages, "override_server_args", override_args)
     monkeypatch.setattr(stages, "resolved_view", lambda args: args)
     monkeypatch.setattr(
-        platforms, "current_platform", SimpleNamespace(device_type="cuda")
+        platforms,
+        "current_platform",
+        SimpleNamespace(device_type="cuda", is_rocm=lambda: is_rocm),
     )
 
     scheduler = stages.create_sglang_dllm_thinker_executor_from_config(
@@ -53,13 +63,17 @@ def test_thinker_factory_preserves_tp_and_cfg_configuration(
     assert settings["disable_cuda_graph"] is True
     assert settings["mem_fraction_static"] == 0.5
     assert settings["dllm_algorithm"] == algorithm
+    expected_cfg_backend = (
+        TRITON_CFG_ATTENTION_BACKEND if is_rocm else CFG_ATTENTION_BACKEND
+    )
+    expected_non_cfg_backend = "triton" if is_rocm else "flashinfer"
     if algorithm == "LowConfidenceCFG":
-        assert settings["attention_backend"] == CFG_ATTENTION_BACKEND
+        assert settings["attention_backend"] == expected_cfg_backend
         assert settings["dllm_fdfo"] is False
         override_args.assert_called_once_with(
             server_args,
             "sglang_omni.llada2_uni.cfg_attention",
-            attention_backend=CFG_ATTENTION_BACKEND,
+            attention_backend=expected_cfg_backend,
         )
     else:
-        assert settings["attention_backend"] == "flashinfer"
+        assert settings["attention_backend"] == expected_non_cfg_backend

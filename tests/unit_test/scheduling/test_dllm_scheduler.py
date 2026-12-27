@@ -239,6 +239,52 @@ def test_dllm_scheduler_event_loop_passes_schedule_batch_to_worker(
     assert forward_batch.reqs == []
 
 
+def test_dllm_scheduler_event_loop_disables_autograd(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """DllmScheduler must disable autograd during forward passes so torch.compile MoE reduce does not fail."""
+    scheduler = object.__new__(DllmScheduler)
+    batch = SimpleNamespace(output_ids=None, reqs=[])
+    forward_batch = SimpleNamespace()
+    grad_enabled_during_forward: list[bool] = []
+
+    scheduler.running = True
+    scheduler.drain_and_purge = lambda: scheduler.running
+    scheduler.schedule_next_batch = lambda: batch
+    scheduler.apply_results = lambda *_: None
+    scheduler.apply_cfg_padding_metadata = lambda *_: None
+
+    def stop_after_step(_batch) -> None:
+        scheduler.running = False
+
+    def record_forward(_forward_batch, *, batch) -> SimpleNamespace:
+        grad_enabled_during_forward.append(torch.is_grad_enabled())
+        return SimpleNamespace(next_token_ids=[])
+
+    scheduler.post_step = stop_after_step
+    scheduler.tp_worker = SimpleNamespace(
+        model_runner=SimpleNamespace(device="cpu"),
+        forward_batch_generation=record_forward,
+    )
+    monkeypatch.setattr(
+        dllm_scheduler_module,
+        "resolve_deferred_prefill_inputs",
+        lambda *_: None,
+    )
+    monkeypatch.setattr(
+        dllm_scheduler_module,
+        "DllmForwardBatch",
+        SimpleNamespace(init_new=lambda *args, **kwargs: forward_batch),
+    )
+
+    with torch.enable_grad():
+        assert torch.is_grad_enabled() is True
+        scheduler._event_loop()  # noqa: leading-underscore  # production name
+        assert torch.is_grad_enabled() is True
+
+    assert grad_enabled_during_forward == [False]
+
+
 def test_fdfo_unresolved_block_carries_tokens_state_and_resident_kv() -> None:
     scheduler = make_scheduler(fdfo=True)
     req = ReqDouble()

@@ -14,6 +14,7 @@ import torch
 from sglang.srt.arg_groups.model_override_base import resolved_view
 from typing_extensions import NotRequired, TypedDict
 
+from sglang_omni import platforms
 from sglang_omni.models.llada2_uni.bootstrap import (
     create_dllm_thinker_scheduler,
     register_llada2_uni_cfg,
@@ -169,14 +170,17 @@ def create_sglang_dllm_thinker_executor_from_config(
     concrete_device = resolve_concrete_device(device, gpu_id)
     resolved_gpu_id = concrete_device.index or 0
 
+    use_triton_attention = (
+        concrete_device.type == "xpu" or platforms.current_platform.is_rocm()
+    )
     overrides: dict[str, object] = {
-        "attention_backend": "flashinfer",
+        "attention_backend": "triton" if use_triton_attention else "flashinfer",
         "disable_cuda_graph": True,
         "sampling_backend": "pytorch",
     }
     if dllm_algorithm == "LowConfidenceCFG":
         register_llada2_uni_cfg()
-        if concrete_device.type == "xpu":
+        if use_triton_attention:
             overrides["attention_backend"] = TRITON_CFG_ATTENTION_BACKEND
         else:
             overrides["attention_backend"] = CFG_ATTENTION_BACKEND
